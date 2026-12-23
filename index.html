@@ -60,10 +60,13 @@ h1{font-family:var(--display);font-weight:400;font-size:2rem;line-height:1.1;mar
 .sub{color:var(--muted);margin:.35rem 0 0;font-size:.95rem}
 nav{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--paper);border-bottom:1px solid var(--line)}
 nav .wrap{display:flex;gap:4px;padding-block:8px;overflow-x:auto}
-nav .sbar{padding-block:0 10px;position:relative;overflow:visible}
-nav .sbar input{width:100%;flex:1;padding-right:44px}
+nav .sbar{padding-block:0 10px;gap:8px;align-items:center;overflow:visible}
+.qwrap{position:relative;flex:1;min-width:0;display:flex}
+.mode{flex:none;background:var(--card)}
+.mode button{padding:9px 11px}
+nav .sbar input{width:100%;flex:1;padding-right:40px}
 input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
-.qx{position:absolute;right:max(24px,calc(env(safe-area-inset-right,0px) + 8px));top:5px;border:0;background:none;color:var(--muted);font-size:1rem;width:36px;height:36px;cursor:pointer}
+.qx{position:absolute;right:3px;top:50%;transform:translateY(-50%);border:0;background:none;color:var(--muted);font-size:1rem;width:36px;height:36px;cursor:pointer}
 .tr{background:var(--card);border:1px solid var(--cobalt);border-radius:14px;padding:12px}
 .tr .grid{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
 nav a{flex:1;text-align:center;text-decoration:none;color:var(--muted);font-weight:700;padding:9px 10px;border-radius:999px;white-space:nowrap;font-size:.95rem}
@@ -128,7 +131,7 @@ input[type=search]{flex:1 1 180px;min-width:0;font:inherit;padding:9px 12px;bord
 <div class="tiles" aria-hidden="true"></div>
 <header><div class="wrap">
   <h1>Português de Portugal</h1>
-  <p class="sub">Offline edition. 200 core words, the phrases you'll actually need, and an 8-week plan. Tap anything to hear it.</p>
+  <p class="sub">200 core words, the phrases you'll actually need, and an 8-week plan. Tap anything to hear it.</p>
 </div></header>
 <nav><div class="wrap">
   <a href="#words" data-v="words">Words</a>
@@ -136,7 +139,7 @@ input[type=search]{flex:1 1 180px;min-width:0;font:inherit;padding:9px 12px;bord
   <a href="#sounds" data-v="sounds">Sounds</a>
   <a href="#plan" data-v="plan">Plan</a>
 </div>
-<div class="wrap sbar"><input id="q" type="search" placeholder="Search, or type English to translate" aria-label="Search or translate" enterkeyhint="go" autocomplete="off"><button id="qx" class="qx" type="button" aria-label="Clear search" hidden>✕</button></div></nav>
+<div class="wrap sbar"><div class="qwrap"><input id="q" type="search" placeholder="Search words, phrases" aria-label="Search or translate" enterkeyhint="go" autocomplete="off"><button id="qx" class="qx" type="button" aria-label="Clear search" hidden>✕</button></div><div class="seg mode" role="group" aria-label="Translation mode"><button id="mOff" type="button" aria-pressed="true">Offline</button><button id="mOn" type="button" aria-pressed="false">Online</button></div></div></nav>
 
 <main><div class="wrap">
   <section id="tr" class="tr" hidden aria-live="polite"></section>
@@ -744,7 +747,30 @@ quizBtn.onclick=()=>{quiz=!quiz;quizBtn.setAttribute("aria-pressed",quiz);wgrid.
 /* search phrases + translate */
 const ALLPH=Object.values(PHRASES).flatMap(t=>t.split("\n").map(l=>{const[pt,en]=l.split("|");return{pt,en}}));
 const norm=t=>t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[?!.,¿¡'"]/g,"").replace(/\s+/g," ").trim();
-let sampler=null, trCache=S.get("pt-tr-north",{}), trBusy=false, trCtl=null;
+/* Online mode: free MyMemory service, English to Portugal Portuguese. Nothing is sent unless Online is on and you tap Translate. */
+let online=S.get("pt-online",false)===true;
+async function webTranslate(text){
+  if(new TextEncoder().encode(text).length>500)throw {code:"too_long"};
+  const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),15000);
+  try{
+    const res=await fetch("https://api.mymemory.translated.net/get?langpair=en%7Cpt-PT&q="+encodeURIComponent(text),{signal:ctl.signal,credentials:"omit",referrerPolicy:"no-referrer"});
+    if(res.status===429)throw {code:"quota"};
+    const d=await res.json(), t=String(d&&d.responseData&&d.responseData.translatedText||"");
+    if(d.quotaFinished===true||+d.responseStatus===429||/^MYMEMORY WARNING/i.test(t))throw {code:"quota"};
+    if(!res.ok||+d.responseStatus!==200||!t.trim())throw {code:"failed"};
+    const pt=new DOMParser().parseFromString(t,"text/html").documentElement.textContent.trim();
+    return {pt,say:"",note:"Machine translation. May not be Northern usage."};
+  }finally{clearTimeout(timer)}
+}
+function setOnline(on){
+  online=on;S.set("pt-online",on);
+  mOff.setAttribute("aria-pressed",!on);mOn.setAttribute("aria-pressed",on);
+  document.getElementById("q").placeholder=on?"Type in English":"Search words, phrases";
+  netState();renderTr(document.getElementById("q").value);
+}
+mOff.onclick=()=>setOnline(false);
+mOn.onclick=()=>{setOnline(true);document.getElementById("q").focus()};
+let trCache=S.get("pt-tr-north",{}), trBusy=false;
 const phRow=(pt,en,extra="",cls="",snd=SAY[pt])=>`<div class="ph ${cls}"><button class="say" type="button" data-t="${esc(pt)}"><span class="pt">${esc(pt)}</span>${snd?`<span class="snd">${esc(snd)}</span>`:""}<span class="en">${esc(en)}</span>${extra}</button><button class="slow" type="button" data-t="${esc(pt)}">Slow</button></div>`;
 function renderTr(raw){
   const el=document.getElementById("tr"), q=norm(raw||"");
@@ -756,26 +782,24 @@ function renderTr(raw){
   h+=hits.length?`<span class="lbl">Phrases</span>`+hits.map(p=>phRow(p.pt,p.en)).join(""):"";
   const c=trCache[q];
   if(c) h+=`<span class="lbl">Translation</span>`+phRow(c.pt,raw.trim(),c.note?`<span class="tip">${esc(c.note)}</span>`:"","ai",c.say);
-  else if(sampler&&q.length>1) h+=`<button id="trGo" class="btn fill trbtn" type="button">${trBusy?"Translating…":"Translate to Portuguese"}</button>`;
-  else if(!hits.length&&!wh.length) h+=`<p class="note">${"No match in the lists. Live translation of new sentences needs the online version."}</p>`;
+  else if(online&&q.length>1) h+=`<button id="trGo" class="btn fill trbtn" type="button"${trBusy?" disabled":""}>${trBusy?"Translating…":"Translate to Portuguese"}</button>`;
+  else if(!hits.length&&!wh.length) h+=`<p class="note">No match in the lists. Switch to Online to translate it.</p>`;
   el.innerHTML=h;
 }
 async function translate(){
-  const raw=document.getElementById("q").value.trim(), q=norm(raw);
-  if(!sampler||!q||trBusy)return;
+  const box=document.getElementById("q"), raw=box.value.trim(), q=norm(raw);
+  if(!online||!q||trBusy)return;
   trBusy=true;renderTr(raw);
-  try{
-    const prompt=`Translate the English below into natural, everyday European Portuguese as spoken in the North of Portugal, in Porto and the Minho (not Lisbon, not Brazil): use Northern vocabulary where it differs (e.g. cimbalino, fino, molete, picheleiro, sapatilhas, cruzeta) and Portugal grammar ("estar a + infinitive", comboio, autocarro, telemóvel, pequeno-almoço) and the polite form a learner should use with strangers. If the input is already Portuguese, translate it into English instead. Also give a Northern Portugal (Porto/Minho) accent pronunciation respelling for an English speaker, in this exact style: syllables joined by hyphens, the stressed syllable in CAPITALS, an apostrophe for a vowel that is barely said, "sh" for S before a consonant or at the end, "zh" for j/ge/gi, "ny" for nh, "ly" for lh, "own" for -ão, "oo" for final -o, "B" where a Northerner turns V into B, "ow" for ou, "ay" for ei. Example: "Desculpe, não percebo." -> "d'sh-KOOLP, nown p'r-SAY-boo." and "Se faz favor." -> "s' fazh fa-BOR." Reply with JSON only: {"pt": "<the translation>", "say": "<respelling of the Portuguese>", "note": "<one short tip for a learner, max 15 words, or empty>"}\n\nText: ${raw}`;
-    let v;
-    try{v=await sampler.json(prompt,{modelTier:"quick"})}catch(e){if(e&&e.code)throw e;const r=await sampler(prompt,{modelTier:"quick"});v=JSON.parse(r.text.replace(/^[^{]*/,"").replace(/[^}]*$/,""))}
-    if(v&&v.pt){trCache[q]={pt:String(v.pt),say:String(v.say||""),note:String(v.note||"")};S.set("pt-tr-north",trCache);trBusy=false;renderTr(raw);speak(trCache[q].pt,document.querySelector("#tr .ph.ai"));return}
-    throw new Error("empty");
-  }catch(e){
-    trBusy=false;
-    if(e&&e.code==="not_granted"){sampler=false;renderTr(raw);return}
-    renderTr(raw);
-    document.getElementById("tr").insertAdjacentHTML("beforeend",`<p class="note">${e&&e.code==="rate_limited"?"Too many translations at once. Wait a minute and try again.":"Couldn't translate that. Check your connection and tap Translate again."}</p>`);
-  }
+  let err=null;
+  try{trCache[q]=await webTranslate(raw);S.set("pt-tr-north",trCache)}catch(e){err=e||{}}
+  trBusy=false;renderTr(box.value);
+  if(norm(box.value)!==q)return;
+  if(!err){speak(trCache[q].pt,document.querySelector("#tr .ph.ai"));return}
+  const msg=!navigator.onLine?"You have no connection right now. Try again when you're back online."
+    :err.code==="quota"?"The free translation limit for today is used up. Try again tomorrow."
+    :err.code==="too_long"?"That's too long. Try one or two sentences at a time."
+    :"Couldn't translate that. Check your connection and tap Translate again.";
+  document.getElementById("tr").insertAdjacentHTML("beforeend",`<p class="note">${msg}</p>`);
 }
 tr.onclick=e=>{
   if(e.target.closest("#trGo")){translate();return}
@@ -784,7 +808,6 @@ tr.onclick=e=>{
   const b=e.target.closest(".ph button");if(b)speak(b.dataset.t,b.closest(".ph"),b.classList.contains("slow")?0.6:null);
 };
 document.getElementById("q").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();const t=tr.querySelector("#trGo");if(t)translate();document.getElementById("q").blur()}});
-(async()=>{try{sampler=(await window.claude?.use?.("sample"))||false}catch(e){sampler=false}renderTr(document.getElementById("q").value)})();
 
 /* phrases */
 plist.innerHTML=Object.entries(PHRASES).map(([g,t])=>`<h3 id="g-${g.replace(/\W+/g,"-")}">${g}</h3>`+t.split("\n").map(l=>{const[pt,en]=l.split("|");return phRow(pt,en)}).join("")).join("");
@@ -839,8 +862,8 @@ addEventListener("hashchange",route);
 document.getElementById("q").value="";
 renderChips();renderWords();renderWeeks();route();
 if("serviceWorker" in navigator){addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}))}
-function netState(){const el=document.getElementById("net");el.textContent=navigator.onLine?"Offline app. Saved on this phone, works without a connection.":"You're offline. Everything here still works.";}
-addEventListener("online",netState);addEventListener("offline",netState);netState();
+function netState(){const el=document.getElementById("net");el.textContent=!navigator.onLine?"No connection. Everything saved here still works"+(online?", but new translations have to wait.":"."):online?"Online mode. Type English above and tap Translate. The text goes to MyMemory, a free translation service.":"Offline mode. Nothing leaves this phone. Switch to Online to translate new sentences.";}
+addEventListener("online",netState);addEventListener("offline",netState);setOnline(online);
 /* progress handed over from the Claude page via ?p= (kept in the URL so Add to Home Screen carries it) */
 (()=>{let p=null;try{p=new URLSearchParams(location.search).get("p")}catch(e){}
   if(!p||S.get("pt-imported","")===p)return;

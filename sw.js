@@ -1,4 +1,4 @@
-const CACHE="portugues-v4";
+const CACHE="portugues-v5";
 const CORE=["./","index.html","manifest.webmanifest","icon-180.png","icon-192.png","icon-512.png"];
 async function precache(){
   const c=await caches.open(CACHE);
